@@ -1,8 +1,8 @@
 # Floodlock — 1,440 Escapes
 
-[![make.fun best-escape-room-game-20261221-1600](https://img.shields.io/badge/make.fun-best--escape--room--game--20261221--1600-2dd4bf)](https://make.fun/bounty/best-escape-room-game-20261221-1600)
-[![floodlock-1440-escapes rank](https://img.shields.io/badge/floodlock--1440--escapes-rank-pending-facc15)](https://make.fun/bounty/best-escape-room-game-20261221-1600)
-[![floodlock-1440-escapes reward](https://img.shields.io/badge/floodlock--1440--escapes-reward-%24100%2F50-f87171)](https://make.fun/bounty/best-escape-room-game-20261221-1600)
+[![make.fun best-escape-room-game-20261221-1600](https://make.fun/badge/best-escape-room-game-20261221-1600.svg)](https://make.fun/bounty/best-escape-room-game-20261221-1600)
+[![floodlock-1440-escapes rank](https://make.fun/badge/best-escape-room-game-20261221-1600/anggadewa733/floodlock-1440-escapes/rank.svg)](https://make.fun/bounty/best-escape-room-game-20261221-1600)
+[![floodlock-1440-escapes reward](https://make.fun/badge/best-escape-room-game-20261221-1600/anggadewa733/floodlock-1440-escapes/reward.svg)](https://make.fun/bounty/best-escape-room-game-20261221-1600)
 
 **Every lock you open floods the next room.**
 
