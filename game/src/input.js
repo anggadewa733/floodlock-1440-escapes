@@ -1,4 +1,5 @@
-// Keyboard + mouse snapshot: hover point, click queue, key queue.
+// Keyboard + mouse snapshot: the frame loop drains clicks and keys, so
+// input never mutates game state from inside an event handler.
 
 export function createInput(canvas, viewW, viewH) {
   const input = {
@@ -16,7 +17,9 @@ export function createInput(canvas, viewW, viewH) {
       canvas.addEventListener('mousemove', (e) => { input.mouse = toView(e); });
       canvas.addEventListener('mousedown', (e) => { input.clicks.push(toView(e)); });
       window.addEventListener('keydown', (e) => {
-        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab', ' '].includes(e.key)) e.preventDefault();
+        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab', ' '].includes(e.key)) {
+          e.preventDefault();
+        }
         input.keys.push(e.key);
       });
     },

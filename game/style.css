@@ -1,9 +1,9 @@
-/* Floodlock page shell: one canvas, letterboxed, no network, no assets. */
+/* Floodlock shell: one letterboxed canvas, everything else is drawn in code. */
 html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #06090d;
+  background: #05080c;
 }
 #game {
   position: fixed;
@@ -14,7 +14,7 @@ html, body {
   touch-action: none;
   cursor: pointer;
 }
-/* Read aloud, never shown: the status line screen readers announce. */
+/* Announced to screen readers, never painted. */
 #status {
   position: absolute;
   width: 1px;

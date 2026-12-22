@@ -1,18 +1,22 @@
-// Game state and rules: water rises with every lock, drains only by valve order.
-// Pure logic (no canvas, no DOM) so tests can play a whole escape headless.
+// Game rules, pure logic with no canvas and no DOM, so the test suite can
+// play a whole escape headless. The hook lives in floodFromLock: every
+// lock you open floods the next room, and only drain valves push back.
 
-import { DIFFICULTIES, WATER_START, DRAIN_RELIEF, ROOMS_PER_ESCAPE } from './config.js';
+import {
+  DIFFICULTIES, TIDES, DRAIN_RELIEF, CREEP_PER_SECOND, ROOMS_PER_ESCAPE,
+} from './config.js';
 import { generateEscape, ITEMS } from './rooms.js';
 
 export function newGame(spec) {
   const diff = DIFFICULTIES[spec.difficulty];
+  const tide = TIDES[spec.tide];
   return {
     mode: 'menu', // menu | playing | won | lost
     spec,
     escape: generateEscape(spec),
     roomIndex: 0,
-    water: WATER_START,
-    waterShown: WATER_START,
+    water: tide.waterStart,
+    waterShown: tide.waterStart,
     secondsLeft: diff.seconds,
     elapsed: 0,
     inventory: [],
@@ -22,7 +26,6 @@ export function newGame(spec) {
     hintsUsed: 0,
     score: 0,
     message: '',
-    messageAt: 0,
     stallSeconds: 0,
     panel: null, // null | keypad | dial | clue | final
     keypadEntry: '',
@@ -46,7 +49,6 @@ export function totalLocks(state) {
 
 function say(state, text) {
   state.message = text;
-  state.messageAt = state.elapsed;
 }
 
 function addScore(state, points, why) {
@@ -54,11 +56,11 @@ function addScore(state, points, why) {
   if (why) say(state, `${why}  +${points}`);
 }
 
-// THE HOOK, in one function: opening a lock floods the next room.
+// THE HOOK: opening any lock pumps the tide's flood into the next room.
 export function floodFromLock(state) {
-  const diff = DIFFICULTIES[state.spec.difficulty];
-  state.water = Math.min(100, state.water + diff.floodPerLock);
-  return diff.floodPerLock;
+  const rise = TIDES[state.spec.tide].floodPerLock;
+  state.water = Math.min(100, state.water + rise);
+  return rise;
 }
 
 export function openLock(state, lock) {
@@ -67,7 +69,7 @@ export function openLock(state, lock) {
   state.locksOpened++;
   state.stallSeconds = 0;
   const rise = floodFromLock(state);
-  addScore(state, 300, `${lock.label} OPEN — water +${rise}% in the next room`);
+  addScore(state, 300, `${lock.label} OPEN — next room +${rise}% water`);
   if (lock.type === 'final') {
     winGame(state);
   } else if (currentRoom(state).locks.every((l) => l.open)) {
@@ -78,11 +80,11 @@ export function openLock(state, lock) {
 }
 
 export function wrongCode(state, what) {
-  const diff = DIFFICULTIES[state.spec.difficulty];
+  const surge = DIFFICULTIES[state.spec.difficulty].wrongSurge;
   state.wrongCodes++;
-  state.water = Math.min(100, state.water + diff.wrongSurge);
+  state.water = Math.min(100, state.water + surge);
   state.score = Math.max(0, state.score - 50);
-  say(state, `Wrong ${what}! Surge +${diff.wrongSurge}% water. −50`);
+  say(state, `Wrong ${what}! Surge +${surge}% water. −50`);
   checkDrowned(state);
 }
 
@@ -93,15 +95,27 @@ export function checkDrowned(state) {
   }
 }
 
+export function hasItem(state, id) {
+  return state.inventory.some((i) => i.id === id);
+}
+
+function gainItem(state, item, text) {
+  state.inventory.push(item);
+  addScore(state, 150, text);
+  return item;
+}
+
+// Searchable furniture: the brass key and the mechanism part hide in the
+// two search props; the clue prop pays out the code and the red digit.
 export function searchSpot(state, spotId) {
   const room = currentRoom(state);
-  if (state.searchedSpots[`${state.roomIndex}:${spotId}`]) {
-    say(state, 'Nothing else here but wet dust.');
+  const key = `${state.roomIndex}:${spotId}`;
+  if (state.searchedSpots[key]) {
+    say(state, spotId === 'clue' ? room.clueText : 'Nothing else here but wet dust.');
     return null;
   }
-  state.searchedSpots[`${state.roomIndex}:${spotId}`] = true;
+  state.searchedSpots[key] = true;
   state.stallSeconds = 0;
-  // The key and the room's mechanism item hide in two searchable props.
   const keyLock = room.locks.find((l) => l.type === 'key' && !l.open);
   const itemLock = room.locks.find((l) => l.type === 'item' && !l.open);
   if (keyLock && spotId === 'hide-a' && !hasItem(state, 'brass-key')) {
@@ -112,21 +126,11 @@ export function searchSpot(state, spotId) {
   }
   if (spotId === 'clue') {
     state.cluesFound++;
-    addScore(state, 100, 'Clue read');
+    addScore(state, 100, `Clue read — red tide digit ${room.tideDigit}`);
     return 'clue';
   }
-  say(state, 'Searched. Only damp and old paint.');
+  say(state, 'Searched. Only damp, old paint and a floating bottle cap.');
   return null;
-}
-
-export function hasItem(state, id) {
-  return state.inventory.some((i) => i.id === id);
-}
-
-function gainItem(state, item, text) {
-  state.inventory.push(item);
-  addScore(state, 150, text);
-  return item;
 }
 
 export function tryKeyLock(state, lock) {
@@ -141,7 +145,7 @@ export function tryKeyLock(state, lock) {
 export function tryItemLock(state, lock) {
   const room = currentRoom(state);
   if (!hasItem(state, room.item.id)) {
-    say(state, `The mechanism is missing its ${room.item.name}.`);
+    say(state, `The mechanism is missing its ${room.item.name}. Search the room.`);
     return false;
   }
   state.inventory = state.inventory.filter((i) => i.id !== room.item.id);
@@ -176,6 +180,8 @@ export function submitDial(state, lock) {
   return false;
 }
 
+// Valves drain first, then the opened lock floods some of it back: the
+// net relief is the reward for turning them in the carved order.
 export function turnValve(state, lock, valveIndex) {
   const room = currentRoom(state);
   const expected = room.valveOrder[state.valveProgress.length];
@@ -189,7 +195,7 @@ export function turnValve(state, lock, valveIndex) {
   if (state.valveProgress.length === 3) {
     state.valveProgress = [];
     state.water = Math.max(4, state.water - DRAIN_RELIEF);
-    say(state, `Drained! Water −${DRAIN_RELIEF}% before the lock floods it back.`);
+    say(state, `Drained −${DRAIN_RELIEF}%! Then the lock floods the next room…`);
     return openLock(state, lock);
   }
   say(state, `Valve ${state.valveProgress.length}/3 turned. The pipes groan…`);
@@ -198,7 +204,7 @@ export function turnValve(state, lock, valveIndex) {
 
 export function advanceRoom(state) {
   if (!currentRoom(state).locks.every((l) => l.open)) {
-    say(state, 'The door is still locked — open every lock in this room.');
+    say(state, 'The door is still locked — open every lock in this room first.');
     return false;
   }
   if (state.roomIndex >= ROOMS_PER_ESCAPE - 1) return false;
@@ -215,9 +221,9 @@ export function tick(state, dt) {
   state.elapsed += dt;
   state.secondsLeft = Math.max(0, state.secondsLeft - dt);
   state.stallSeconds += dt;
-  // Water creeps even between locks: standing still is also a decision.
-  state.water = Math.min(100, state.water + dt * 0.55);
-  state.waterShown += (state.water - state.waterShown) * Math.min(1, dt * 2.2);
+  // The tide creeps even between locks: standing still is also a decision.
+  state.water = Math.min(100, state.water + dt * CREEP_PER_SECOND);
+  state.waterShown += (state.water - state.waterShown) * Math.min(1, dt * 2.4);
   if (state.secondsLeft <= 0) {
     state.mode = 'lost';
     state.ending = 'The tide clock ran out. The house keeps you.';
@@ -226,24 +232,27 @@ export function tick(state, dt) {
 }
 
 export function scoreBreakdown(state) {
-  const timeBonus = state.mode === 'won' ? Math.round(state.secondsLeft) * 4 : 0;
-  const dryBonus = state.mode === 'won' ? Math.round(100 - state.water) * 6 : 0;
-  const cleanBonus = state.wrongCodes === 0 && state.mode === 'won' ? 500 : 0;
+  const won = state.mode === 'won';
+  const timeBonus = won ? Math.round(state.secondsLeft) * 4 : 0;
+  const dryBonus = won ? Math.round(100 - state.water) * 6 : 0;
+  const cleanBonus = won && state.wrongCodes === 0 ? 500 : 0;
   return {
     locks: state.locksOpened * 300,
     cluesAndItems: state.score - state.locksOpened * 300,
-    timeBonus, dryBonus, cleanBonus,
+    timeBonus,
+    dryBonus,
+    cleanBonus,
     total: state.score + timeBonus + dryBonus + cleanBonus,
   };
 }
 
 export function gradeFor(state) {
-  const b = scoreBreakdown(state);
   if (state.mode !== 'won') return 'D';
-  if (b.total >= 4200) return 'S';
-  if (b.total >= 3400) return 'A';
-  if (b.total >= 2600) return 'B';
-  if (b.total >= 1800) return 'C';
+  const total = scoreBreakdown(state).total;
+  if (total >= 4200) return 'S';
+  if (total >= 3400) return 'A';
+  if (total >= 2600) return 'B';
+  if (total >= 1800) return 'C';
   return 'D';
 }
 
@@ -251,8 +260,8 @@ function winGame(state) {
   state.mode = 'won';
   const endings = [
     'You climb onto the dawn roof as the house sighs underwater.',
-    'You slip through the sewer gate, key still warm in your fist.',
+    'You slip through the sewer gate, brass key still warm in your fist.',
     'You ring the bell tower dry-shod while the rooms drown below.',
   ];
-  state.ending = endings[state.spec.ending];
+  state.ending = endings[state.spec.difficulty];
 }

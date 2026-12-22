@@ -1,5 +1,6 @@
 // Local play server: serves game/ as static files so Floodlock opens in
-// desktop Chrome exactly as the grader serves it.
+// desktop Chrome exactly as the grader serves it — no build step, and the
+// game itself makes no network request once the page has loaded.
 // Usage: node serve.ts [port]   then open the printed address.
 
 import { createServer } from 'node:http';
@@ -35,5 +36,5 @@ createServer(async (req, res) => {
     res.writeHead(404).end('not found');
   }
 }).listen(port, () => {
-  console.log(`Floodlock at http://localhost:${port}/  (every lock floods the next room)`);
+  console.log(`Floodlock at http://localhost:${port}/  (every lock you open floods the next room)`);
 });

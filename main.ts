@@ -3,6 +3,7 @@
 // directory (/output in the grader, MAKEFUN_OUTPUT_DIR locally) and
 // writes dossier.json with the kit library, byte for byte as the gate
 // rebuilds it. Node standard library only; runs twice, same bytes.
+// Every lock you open floods the next room — including this one.
 
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

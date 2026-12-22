@@ -1,5 +1,6 @@
 // Floodlock entry: state machine, click/keyboard actions, screenshot staging.
-// Every lock you open floods the next room — 1,440 seeded escapes.
+// Every lock you open floods the next room — 1,440 seeded escapes:
+// 24 rooms x 5 lock sets x 4 tides x 3 difficulties.
 
 import { VIEW_W, VIEW_H, escapeSpec, escapeNumber, HINT_STALL_SECONDS } from './config.js';
 import {
@@ -7,7 +8,7 @@ import {
   submitKeypad, turnDialRing, submitDial, turnValve, advanceRoom,
 } from './state.js';
 import { nextHint, ITEMS } from './rooms.js';
-import { drawGame, layoutHotspots, keypadRects, dialRingRects } from './render.js';
+import { drawGame, layoutHotspots, keypadRects, dialRingRects, DIAL_SUBMIT_RECT } from './render.js';
 import { createInput, pointInRect } from './input.js';
 import { ensureAudio, sfx } from './audio.js';
 
@@ -24,17 +25,20 @@ let escapeN = Number(params.get('escape')) || 364;
 let state = newGame(escapeSpec(escapeN));
 state.mode = params.get('shot') ? 'playing' : 'menu';
 
-function restart(n, mode = 'playing') {
-  escapeN = ((n - 1) % 1440 + 1440) % 1440 + 1;
+function restart(n, mode) {
+  escapeN = (((n - 1) % 1440) + 1440) % 1440 + 1;
   const muted = state.muted;
   state = newGame(escapeSpec(escapeN));
-  state.mode = mode;
+  state.mode = mode || 'playing';
   state.muted = muted;
   state.message = `Escape ${escapeN}/1,440 — every lock floods the next room. Read the clue first.`;
 }
 
 function sound(name) {
-  if (!state.muted) { ensureAudio(); sfx[name](); }
+  if (!state.muted) {
+    ensureAudio();
+    sfx[name]();
+  }
 }
 
 function activeLock() {
@@ -47,7 +51,8 @@ function activeLock() {
 
 function useHint() {
   if (state.stallSeconds < HINT_STALL_SECONDS) {
-    state.message = `No hint yet — hints come only once the room has stalled (${Math.ceil(HINT_STALL_SECONDS - state.stallSeconds)}s).`;
+    const wait = Math.ceil(HINT_STALL_SECONDS - state.stallSeconds);
+    state.message = `No hint yet — hints come only once the room has stalled (${wait}s).`;
     return;
   }
   state.hintsUsed++;
@@ -73,10 +78,14 @@ function activateHotspot(id) {
     return;
   }
   if (id === 'door') {
-    if (advanceRoom(state)) sound('unlock'); else sound('surge');
+    if (advanceRoom(state)) sound('unlock');
+    else sound('surge');
     return;
   }
-  if (id === 'hint') { useHint(); return; }
+  if (id === 'hint') {
+    useHint();
+    return;
+  }
   if (id.startsWith('valve:')) {
     const lock = room.locks.find((l) => l.type === 'valve');
     if (lock && !lock.open) {
@@ -88,14 +97,17 @@ function activateHotspot(id) {
   }
   if (id.startsWith('lock:')) {
     const lock = room.locks[Number(id.slice(5))];
-    if (!lock || lock.open) { state.message = 'That lock is open — and the next room is wetter for it.'; return; }
+    if (!lock || lock.open) {
+      state.message = 'That lock is open — and the next room is wetter for it.';
+      return;
+    }
     if (lock.type === 'keypad') { state.panel = 'keypad'; state.keypadEntry = ''; sound('keypad'); }
     else if (lock.type === 'final') { state.panel = 'final'; state.keypadEntry = ''; sound('keypad'); }
     else if (lock.type === 'dial') { state.panel = 'dial'; sound('dial'); }
     else if (lock.type === 'key') sound(tryKeyLock(state, lock) ? 'unlock' : 'click');
     else if (lock.type === 'item') sound(tryItemLock(state, lock) ? 'unlock' : 'click');
     else if (lock.type === 'valve') {
-      state.message = 'Turn the three drain valves in the room, in the clue order.';
+      state.message = 'Turn the three drain valves in the room, in the carved order.';
       sound('click');
     }
   }
@@ -105,14 +117,29 @@ function pressKeypadKey(key) {
   const lock = activeLock();
   if (!lock) return;
   const maxLen = lock.type === 'final' ? 3 : currentRoom(state).code.length;
-  if (key === '⌫') state.keypadEntry = state.keypadEntry.slice(0, -1);
-  else if (key === '⏎') {
+  if (key === '⌫') {
+    state.keypadEntry = state.keypadEntry.slice(0, -1);
+  } else if (key === '⏎') {
     const before = state.wrongCodes;
     submitKeypad(state, lock);
     sound(state.wrongCodes > before ? 'surge' : 'unlock');
+    if (state.mode === 'won') sound('win');
     return;
-  } else if (state.keypadEntry.length < maxLen) state.keypadEntry += key;
+  } else if (state.keypadEntry.length < maxLen) {
+    state.keypadEntry += key;
+  }
   sound('keypad');
+}
+
+function submitDialNow() {
+  const lock = activeLock();
+  const before = state.wrongCodes;
+  if (lock) submitDial(state, lock);
+  sound(state.wrongCodes > before ? 'surge' : 'unlock');
+}
+
+function outsidePanel(p) {
+  return p.x < 420 || p.x > 860 || p.y < 118 || p.y > 642;
 }
 
 function handleClick(p) {
@@ -123,21 +150,15 @@ function handleClick(p) {
     for (const { key, rect } of keypadRects()) {
       if (pointInRect(p, rect)) { pressKeypadKey(key); return; }
     }
-    if (p.x < 420 || p.x > 860 || p.y < 120 || p.y > 640) state.panel = null;
+    if (outsidePanel(p)) state.panel = null;
     return;
   }
   if (state.panel === 'dial') {
     for (const { ring, rect } of dialRingRects()) {
       if (pointInRect(p, rect)) { turnDialRing(state, ring); sound('dial'); return; }
     }
-    if (pointInRect(p, { x: 540, y: 486, w: 200, h: 56 })) {
-      const lock = activeLock();
-      const before = state.wrongCodes;
-      if (lock) submitDial(state, lock);
-      sound(state.wrongCodes > before ? 'surge' : 'unlock');
-      return;
-    }
-    if (p.x < 420 || p.x > 860 || p.y < 120 || p.y > 640) state.panel = null;
+    if (pointInRect(p, DIAL_SUBMIT_RECT)) { submitDialNow(); return; }
+    if (outsidePanel(p)) state.panel = null;
     return;
   }
   if (state.panel === 'clue') { state.panel = null; return; }
@@ -158,9 +179,9 @@ function handleKey(key) {
     else if (key === 'ArrowLeft') restart(escapeN - 1, 'menu');
     else if (key === 'ArrowUp') restart(escapeN + 60, 'menu');
     else if (key === 'ArrowDown') restart(escapeN - 60, 'menu');
-    else if (['1', '2', '3', '4'].includes(key)) {
+    else if (['1', '2', '3'].includes(key)) {
       const s = state.spec;
-      restart(escapeNumber(s.chamber, s.theme, Number(key) - 1, s.ending), 'menu');
+      restart(escapeNumber(s.layout, s.lockSet, s.tide, Number(key) - 1), 'menu');
     } else if (key === 'Enter' || key === ' ') { restart(escapeN); sound('unlock'); }
     return;
   }
@@ -188,12 +209,7 @@ function handleKey(key) {
   if (state.panel === 'dial') {
     const rings = { q: 0, Q: 0, w: 1, W: 1, e: 2, E: 2 };
     if (key in rings) { turnDialRing(state, rings[key]); sound('dial'); }
-    else if (key === 'Enter') {
-      const lock = activeLock();
-      const before = state.wrongCodes;
-      if (lock) submitDial(state, lock);
-      sound(state.wrongCodes > before ? 'surge' : 'unlock');
-    }
+    else if (key === 'Enter') submitDialNow();
     return;
   }
   if (state.panel === 'clue') { state.panel = null; return; }
@@ -204,31 +220,34 @@ function handleKey(key) {
     state.focusIndex = (state.focusIndex - 1 + spots.length) % spots.length;
   } else if (key === 'Enter' || key === ' ') {
     activateHotspot(spots[state.focusIndex % spots.length].id);
-  } else if (key === 'h' || key === 'H') useHint();
+  } else if (key === 'h' || key === 'H') {
+    useHint();
+  }
 }
 
-// ---- deterministic screenshot staging (real renders of this code) -----------
-
+// Deterministic screenshot staging: real renders of this exact code, posed
+// mid-escape so the dossier shows locks, clue, inventory and water at once.
 function stageShot(name) {
   if (name === 'cover') {
-    restart(escapeNumber(6, 0, 1, 0)); // vault, Rising
+    restart(escapeNumber(0, 1, 1, 1)); // Flooded Vault, Slack tide, Rising
     const room = currentRoom(state);
-    room.locks[1].open = true; // key lock opened: it flooded the next room
+    room.locks[2].open = true; // key lock opened: it flooded the next room
     state.locksOpened = 1;
     state.cluesFound = 1;
-    state.water = state.waterShown = 36;
+    state.water = state.waterShown = 38;
     state.secondsLeft = 342;
     state.elapsed = 138;
     state.score = 750;
     state.inventory = [ITEMS[1], ITEMS[3], ITEMS[4]];
+    state.searchedSpots['0:clue'] = true;
     state.searchedSpots['0:hide-a'] = true;
-    state.message = 'KEY LOCK OPEN — next room +8% water.';
+    state.message = 'KEY LOCK OPEN — next room +7% water. Every lock floods.';
   } else if (name === 'library') {
-    restart(escapeNumber(4, 0, 1, 1)); // room 2 is the rotating library
+    restart(escapeNumber(0, 0, 1, 1)); // room II is the Rotating Library
     state.escape.rooms[0].locks.forEach((l) => { l.open = true; });
     state.roomIndex = 1;
     const room = currentRoom(state);
-    room.locks[1].open = true; // key lock
+    room.locks[2].open = true;
     state.locksOpened = 4;
     state.cluesFound = 2;
     state.water = state.waterShown = 52;
@@ -236,11 +255,13 @@ function stageShot(name) {
     state.elapsed = 215;
     state.score = 1650;
     state.inventory = [ITEMS[0], ITEMS[2]];
+    state.searchedSpots['0:clue'] = true;
+    state.searchedSpots['1:clue'] = true;
     state.dialRings = room.dialTarget.slice();
     state.panel = 'dial';
-    state.message = 'Shelves rotate. Align the dial — it floods the attic.';
+    state.message = 'Shelves rotate. Align the dial — it floods the greenhouse.';
   } else if (name === 'greenhouse') {
-    restart(escapeNumber(0, 2, 2, 2)); // room 2 is the drowned greenhouse, Swell
+    restart(escapeNumber(1, 0, 2, 1)); // room II is the Drowned Greenhouse
     state.escape.rooms[0].locks.forEach((l) => { l.open = true; });
     state.roomIndex = 1;
     const room = currentRoom(state);
@@ -252,10 +273,12 @@ function stageShot(name) {
     state.elapsed = 272;
     state.score = 1850;
     state.inventory = [ITEMS[2], ITEMS[5], ITEMS[0]];
+    state.searchedSpots['0:clue'] = true;
+    state.searchedSpots['1:clue'] = true;
     state.valveProgress = [room.valveOrder[0]];
-    state.message = 'Valve 1/3. Drain −20%, then it floods back.';
+    state.message = 'Valve 1/3. Drain −26%, then the lock floods it back.';
   } else if (name === 'end') {
-    restart(escapeNumber(6, 0, 1, 0));
+    restart(escapeNumber(0, 0, 1, 1));
     state.escape.rooms.forEach((r) => r.locks.forEach((l) => { l.open = true; }));
     state.roomIndex = 2;
     state.locksOpened = 9;
@@ -275,7 +298,7 @@ function stageShot(name) {
 const shot = params.get('shot');
 if (shot) stageShot(shot);
 
-// Headless verification hook: lets tests read state and drive real actions.
+// Headless verification hook: tests read state and drive real actions.
 window.__floodlock = {
   get state() { return state; },
   restart, activateHotspot, pressKeypadKey, handleKey, handleClick,
@@ -295,7 +318,10 @@ function frame(now) {
   const hover = spots.find((s) => pointInRect(input.mouse, s.rect));
   drawGame(ctx, state, now / 1000, hover ? hover.id : null);
   const status = `${state.mode} escape ${state.spec.n}/1440 room ${state.roomIndex + 1} water ${Math.round(state.water)}% locks ${state.locksOpened} score ${state.score}`;
-  if (status !== lastStatus) { statusEl.textContent = status; lastStatus = status; }
+  if (status !== lastStatus) {
+    statusEl.textContent = status;
+    lastStatus = status;
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
